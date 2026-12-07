@@ -15,18 +15,32 @@ class AtomAttractor(Calculator):
     '''
     def __init__(self, 
                 nsurf_atoms:int,
-                atom_group_pairs: List[Tuple[list, list]],
+                cell:np.ndarray,
+                attraction_pairs: List[dict],
                 **kwargs):
         Calculator.__init__(self, **kwargs)
-
-        # 这里总是假设表面原子在前，吸附物原子在后
+        # 总是假设表面原子在前，吸附物原子在后
         self.nsurf_atoms = nsurf_atoms
 
-        # 每个tuple的第一个元素是吸附物中原子的索引（单独在吸附物中的，不是在表面+吸附物这个整体中的）
-        # 第二个元素是表面原子的索引
+        # atom_group_pairs 是一个dict的列表
+        # 每个dict包含3个字段
+        # - ads_atom_indices: 吸附物在原本的吸附分子中的原子索引列表
+        # - attract_points: 吸引点坐标的列表。例如[[x1,y1,z1], [x2,y2,z2]]
+        # - radius: 吸引点的有效共价半径
+        attract_points = []
+        attract_points_radius = []
         all_pairs = []
-        for ads_index, surf_index in atom_group_pairs:
-            all_pairs.extend(product(ads_index, surf_index))
+        for item in attraction_pairs:
+            nat_before = len(attract_points)
+            nat_add = len(item["attract_points"])
+            atp_indices = list(range(nat_before, nat_before+nat_add))
+            attract_points.extend(item["attract_points"])
+            attract_points_radius.extend(item["radius"])
+            all_pairs.extend(product(item["ads_atom_indices"], atp_indices))
+
+        self.attract_points = np.array(attract_points)
+        self.attract_points_radius = np.array(attract_points_radius)
+        self.attract_points_direct = np.linalg.matmul(self.attract_points, np.linalg.inv(cell))
         self.all_pairs = all_pairs
         self.implemented_properties = ["energy", "forces"]
     
@@ -66,22 +80,31 @@ class AtomAttractor(Calculator):
         f_array = 24*a6*(2*a6-1)/d
         f_array = f_array[:,:,np.newaxis]*diff_cart #(Nads, Nsurf, 3)
 
-        e_array[flag] = 0 # 把吸引区域的设为0，因为它们太小改成二次函数势
+        # 上面是LJ的排斥势，阻止吸附物原子跟表面原子重叠
+        # 把吸引区域的设为0，因为它们太小改成二次函数势
+        e_array[flag] = 0 
         f_array[flag] = 0 
-
-        factor = 10.0
         E = np.sum(e_array)
         forces = np.zeros((natoms, 3))
         forces[self.nsurf_atoms:, :] = np.sum(f_array, axis=1)
+
+        # 下面计算吸引点跟吸附物原子之间的吸引势（二次函数）
+        # 吸引点都是吸附位点，例如fcc(111)面上三个最近邻原子的坐标相加除以3，得到hollow位的一个坐标。
+        # 计算吸引点跟吸附物原子之间的距离 
+        diff_direct2 = direct_ads[:, np.newaxis, :] - self.attract_points_direct[np.newaxis, :, :]
+        diff_direct2 = diff_direct2 - np.round(diff_direct2)
+        diff_cart2 = diff_direct2 @ cell 
+        dist_cart2 = np.sqrt(np.sum(diff_cart2**2, axis=2)) 
+        # 假设吸引点的共价半径都是max_radius
+        factor = 5.0
         # 再遍历每个pair，如果大于最小值点的距离加二次函数吸引势
         for i, j in self.all_pairs:
-            if dist_cart[i, j] > radius_sum[i, j] * aa:
-                dr = dist_cart[i, j] - radius_sum[i, j] * aa
+            rs = radius_ads[i] + self.attract_points_radius[j]
+            if dist_cart2[i, j] > rs * aa:
+                dr = dist_cart2[i, j] - rs * aa
                 E += factor*dr**2
-                forces[i+self.nsurf_atoms, :] += -2*factor*dr*diff_cart[i, j]/dist_cart[i, j]
-        
+                forces[i+self.nsurf_atoms, :] += -2*factor*dr*diff_cart2[i, j]/dist_cart2[i, j]
         forces[self.nsurf_atoms:, :] = rigid_body_forces(pos_ads, forces[self.nsurf_atoms:, :])
-
         self.results = {}
         self.results["energy"] = E
         self.results["forces"] = forces

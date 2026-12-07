@@ -233,38 +233,38 @@ class ReactionHelper:
 
 
 def _combine_atoms(list_of_atoms:List[Atoms]):
+    '''
+    组合分子片。如果是单个分子则减去中心，并随机旋转一个角度。如果是两个分子，则把两个分子分开一段距离。
+    也随机旋转一个角度。这是为了后面对齐分子时分子可以弛豫到合适的位置。
+    '''
     if len(list_of_atoms) == 1:
         atoms = list_of_atoms[0].copy()
-        center = np.mean(atoms.positions, axis=0)
-        atoms.positions -= center 
+        atoms.positions -= np.mean(atoms.positions, axis=0)
         atoms.rotate(np.random.random()*90-45, np.random.random((3, ))-0.5)
+
+        atoms.positions -= atoms.get_center_of_mass() 
         return atoms
     if len(list_of_atoms) == 2:
         # 首先确定每个分子片的直径
         atoms1 = list_of_atoms[0].copy()
-        atoms1.rotate(np.random.random()*90-45, np.random.random((3, ))-0.5)
-        max_radius1 = np.max([covalent_radii[a] for a in atoms1.get_atomic_numbers()])
-        diameter1 = np.max(atoms1.get_all_distances()) + 2.0*max_radius1
-
         atoms2 = list_of_atoms[1].copy()
-        atoms2.rotate(np.random.random()*90-45, np.random.random((3, ))-0.5)
+        max_radius1 = np.max([covalent_radii[a] for a in atoms1.get_atomic_numbers()])
         max_radius2 = np.max([covalent_radii[a] for a in atoms2.get_atomic_numbers()])
+        diameter1 = np.max(atoms1.get_all_distances()) + 2.0*max_radius1
         diameter2 = np.max(atoms2.get_all_distances()) + 2.0*max_radius2
 
-        dist = max(3.5, 0.5*(diameter1 + diameter2) + max(max_radius1, max_radius2))
+        atoms1.positions -= np.mean(atoms1.positions, axis=0)
+        atoms1.rotate(np.random.random()*90-45, np.random.random((3, ))-0.5)
+        atoms2.positions -= np.mean(atoms2.positions, axis=0)
+        atoms2.rotate(np.random.random()*90-45, np.random.random((3, ))-0.5)
 
-        center1 = np.array([-0.5*dist, 0, 0])
-        center = np.mean(atoms1.positions, axis=0)
-        atoms1.positions -= center
-        atoms1.positions += center1 
-        
-        center2 = np.array([0.5*dist, 0, 0])
-        center = np.mean(atoms2.positions, axis=0)
-        atoms2.positions -= center
-        atoms2.positions += center2
+        dist = 0.5*(diameter1 + diameter2) + 1.2
+        atoms1.positions += np.array([-0.5*dist, 0, 0])  
+        atoms2.positions += np.array([0.5*dist, 0, 0])   
 
         atoms1.extend(atoms2)
         atoms1.rotate(np.random.random()*90-45, np.random.random((3, ))-0.5)
+        atoms1.positions -= atoms1.get_center_of_mass()
         return atoms1
     raise ValueError("Only no more than two fragments are allowed.")
 

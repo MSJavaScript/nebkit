@@ -13,7 +13,7 @@ from .generate import ExploreReactionNetwork
 from .helper import ReactionHelper
 from .utils import ase_atoms_to_mol, get_adsorbate_binding_atom_index
 from nebkit.structure.builder.bind_to_surface import (get_outmost_atoms_for_surface,
-                                                      get_gcn, 
+                                                      classify_surface_atoms, 
                                                       _bind_ini_fin_to_surface)
 from .plot_reaction import visualize_reaction, visualize_reaction_rdkit, draw_molecules_array
 
@@ -462,11 +462,18 @@ class ReactionSystem:
         self._update_reactions_and_species(reactions)
     
 
-    def bind_to_surfaces(self, surfaces:List[Atoms]) -> list:
+    def bind_to_surfaces(self, 
+                         surface:Atoms, 
+                         surface_sites: dict,
+                         sites_group_indices:List[int],
+                         exchange_sites:bool = False) :
         '''
         Give surface structures, build IS and FS on these surfaces. Atomic indices are automatically matched, fragments orientation are aligned.
         Args:
-            surfaces: A list of surface Atoms object.
+            surface: A list of surface Atoms object.
+            surface_sites: A dict containing the information of surface sites.
+            sites_group_indices: Indices of selected sites groups.
+            exchange_sites: If exchange the sites when bind IS and FS. For asymmetric reaction, such as C+H<-> CH, if we bind IS on two sites A and B, there will be two cases: C-A, H-B and C-B, H-A. But this doesn't make much difference for the TS energy.
         Returns: A list of tuples, one tuple per surface given in `surfaces`. Each tuple has 2 elements:
         - intermediate_index_dict: A dict. The key is the smiles string of an intermediate species.
           The value is a 3-elements tuple: (ir, 0/1, list)
@@ -484,28 +491,7 @@ class ReactionSystem:
 
         Because there are usually more reactions than intermediates. For example, CO can appear in reactions `CO2<->CO+O`, `CO+H<->COH` and `CO<->C+O`. For these reactions, they can use the same CO adsorption structure. We provide the first element of the tuple for convenience, to only perform calculation on the adsorption structure once, instead of calculating it for each reaction. For example, for intermediate CO, suppose the tuple is (1, 0, [0,1,2]). Then we can only perform DFT calculation on IS (the second element is 0) structures 0,1,2 of reaction 1. These are all the possible CO adsorption structures we will meet in this reaction system.
         '''
-        # 获取表面的最表层原子 
-        surface_info_list = []
-
-        for surface in surfaces:
-            surface_sites, dist_mat = get_outmost_atoms_for_surface(surface)
-            gcn_list = get_gcn(surface, surface_sites)
-            sites_groups = [] # 根据gcn对位点进行分组
-            # 把位点按照广义配位数进行分类，每一类中，类与类之间是一对。如果有两个不同吸附物还有吸附物的组合
-            for idx, gcn in zip(surface_sites, gcn_list):
-                for group in sites_groups:
-                    if abs(gcn - gcn_list[surface_sites.index(group[0])]) < 0.1:
-                        group.append(idx)
-                        break 
-                else:
-                    sites_groups.append([idx])
-            
-            surface_info_list.append({
-                "surface": surface,
-                "dist_mat": dist_mat, 
-                "sites_groups": sites_groups,
-            })
-
+        
         # 对齐初末态，获得结合位点
         initial_final_info_list = []
         for reac_helper in self.reactions_list:
@@ -568,49 +554,44 @@ class ReactionSystem:
                 "mapping_index": mapping_index
             })
 
-
-        collect_result = []
         warned_missing_species = False
+        n_surface_atoms = len(surface)
+        intermediate_index_dict = dict()
+        reactions_result_list = []
+        for ir, ini_fin_info in enumerate(initial_final_info_list):
+            ini_result, fin_result, ads_index = _bind_ini_fin_to_surface(total_atoms=ini_fin_info["total_atoms"],
+                                                                total_atoms_radius=ini_fin_info["total_atoms_radius"],
+                                                                total_atoms_center=ini_fin_info["total_atoms_center"],
+                                                                total_binding_index=ini_fin_info["total_binding_index"],
+                                                                mapping_index=ini_fin_info["mapping_index"],
+                                                                surface=surface,
+                                                                surface_sites = surface_sites,
+                                                                sites_group_indices = sites_group_indices,
+                                                                is_symmetric=ini_fin_info["is_symmetric"],
+                                                                exchange_sites=exchange_sites)
+            reac = self.reactions_list[ir]
+            if len(reac.reactants_smiles) == 1:
+                if not reac.reactants_smiles[0] in intermediate_index_dict:
+                    intermediate_index_dict[reac.reactants_smiles[0]] = (ir, 0, ads_index)
+            elif len(reac.products_smiles) == 1:
+                if not reac.products_smiles[0] in intermediate_index_dict:
+                    intermediate_index_dict[reac.products_smiles[0]] = (ir, 1, ads_index)
 
-        for surf_info in surface_info_list:
+            reactions_result_list.append({
+                "name": self.reactions_list[ir].unique_reaction_str,
+                "ini": ini_result,
+                "fin": fin_result,
+                "ads_atoms_index": list(range(n_surface_atoms, len(ini_result[0])))
+            })
 
-            n_surface_atoms = len(surf_info["surface"])
+        missing_species = [s for s in self.species_smiles_list if s not in intermediate_index_dict]
+        if missing_species and not warned_missing_species:
+            warnings.warn(_COADSORBED_SPECIES_MESSAGE, UserWarning, stacklevel=2)
+            warned_missing_species = True
+        
+        return (intermediate_index_dict, reactions_result_list)
 
-            intermediate_index_dict = dict()
-            reactions_result_list = []
 
-            for ir, ini_fin_info in enumerate(initial_final_info_list):
-                ini_result, fin_result, ads_index = _bind_ini_fin_to_surface(total_atoms=ini_fin_info["total_atoms"],
-                                                                  total_atoms_radius=ini_fin_info["total_atoms_radius"],
-                                                                  total_atoms_center=ini_fin_info["total_atoms_center"],
-                                                                  total_binding_index=ini_fin_info["total_binding_index"],
-                                                                  mapping_index=ini_fin_info["mapping_index"],
-                                                                  surface=surf_info["surface"],
-                                                                  dist_mat=surf_info["dist_mat"],
-                                                                  sites_groups=surf_info["sites_groups"],
-                                                                  is_symmetric=ini_fin_info["is_symmetric"])
-                reac = self.reactions_list[ir]
-                if len(reac.reactants_smiles) == 1:
-                    if not reac.reactants_smiles[0] in intermediate_index_dict:
-                        intermediate_index_dict[reac.reactants_smiles[0]] = (ir, 0, ads_index)
-                elif len(reac.products_smiles) == 1:
-                    if not reac.products_smiles[0] in intermediate_index_dict:
-                        intermediate_index_dict[reac.products_smiles[0]] = (ir, 1, ads_index)
-
-                reactions_result_list.append({
-                    "name": self.reactions_list[ir].unique_reaction_str,
-                    "ini": ini_result,
-                    "fin": fin_result,
-                    "ads_atoms_index": list(range(n_surface_atoms, len(ini_result[0])))
-                })
-
-            missing_species = [s for s in self.species_smiles_list if s not in intermediate_index_dict]
-            if missing_species and not warned_missing_species:
-                warnings.warn(_COADSORBED_SPECIES_MESSAGE, UserWarning, stacklevel=2)
-                warned_missing_species = True
-            collect_result.append((intermediate_index_dict, reactions_result_list))
-
-        return collect_result 
                 
 
             
