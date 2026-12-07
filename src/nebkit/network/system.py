@@ -462,7 +462,7 @@ class ReactionSystem:
         self._update_reactions_and_species(reactions)
     
 
-    def bind_to_surfaces(self, 
+    def bind_to_surface(self, 
                          surface:Atoms, 
                          surface_sites: dict,
                          sites_group_indices:List[int],
