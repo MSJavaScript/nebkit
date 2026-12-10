@@ -310,15 +310,18 @@ def get_surface_sites_info(surface:Atoms):
     
     result = get_outmost_atoms_for_surface(surface)
     groups = classify_surface_atoms(surface, result["indices"], result["sites"])
+    sites = []
+    for site in result["sites"]:
+        sites.append({
+            'pos': site['pos'].tolist(),
+            'idx': site['idx']
+        })
     info = {
         "outmost_atoms_indices": result["indices"],
-        "median_dist": result["median_surf_atom_dist"],
-        "sites": result["sites"],
+        "median_dist": float(result["median_surf_atom_dist"]),
+        "sites": sites,
         "groups": groups
-    }
-    # if visual_path:
-    #     save_name = os.path.join(visual_path, "surface_sites.png")
-    #     visualize_sites(surface, result["sites"], groups, result["indices"], save_name)                      
+    }                
     return info 
 
 def _bind_single_ads_to_surface(ads:Atoms,
@@ -347,7 +350,7 @@ def _bind_single_ads_to_surface(ads:Atoms,
                                       attraction_pairs=[
                                         {
                                             "ads_atom_indices": ads_binding_index,
-                                            "attract_points": [ site_pos.tolist() ],
+                                            "attract_points": [ site_pos ],
                                             "radius": [surface_sites["median_dist"]*0.5 ]
                                         }
                                     ])
@@ -462,7 +465,7 @@ def _bind_ini_fin_to_surface(total_atoms:Atoms,
                 attraction_pairs=[
                     {
                         "ads_atom_indices": total_binding_index[0],
-                        "attract_points": [site_pos.tolist()],
+                        "attract_points": [site_pos],
                         "radius": [ median_dist * 0.5]
                     }
                 ] 
