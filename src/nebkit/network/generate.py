@@ -169,7 +169,7 @@ def get_mol_info(mol:Chem.Mol):
         "natoms": natoms, 
         "ele_nums": an_dict,
         "coord_nums": coord_numbers,
-        "adj_matrix": rdmolops.GetAdjacencyMatrix(mol)
+        "adj_matrix": rdmolops.GetAdjacencyMatrix(mol, force=True)
     }
     return info 
 
