@@ -491,7 +491,7 @@ def _bind_ini_fin_to_surface(total_atoms:Atoms,
             i_sites_cart = np.array([
                 surface_sites["sites"][k]["pos"] for k in surface_sites["groups"][sites_group_indices[i]]
             ])
-            for j in range(n_selected_groups):
+            for j in range(i, n_selected_groups):
                 j_sites_cart = np.array([
                     surface_sites["sites"][k]["pos"] for k in surface_sites["groups"][sites_group_indices[j]]
                 ])
